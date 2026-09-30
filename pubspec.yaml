@@ -1,8 +1,15 @@
 name: dartssh2
-version: 2.22.3
+version: 4.1.0
 description: SSH and SFTP client written in pure Dart, aiming to be feature-rich as well as easy to use.
-resolution: workspace
-homepage: https://github.com/TerminalStudio/dartssh2
+homepage: https://github.com/vicajilau/dartssh2
+repository: https://github.com/vicajilau/dartssh2
+issue_tracker: https://github.com/vicajilau/dartssh2/issues
+topics:
+  - ssh
+  - sftp
+  - ssh-client
+  - network
+  - security
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -17,9 +24,9 @@ dependencies:
 
 dev_dependencies:
   build_runner: ^2.4.12
-  dart_code_metrics_presets: ^2.20.0
   lints: ">=4.0.0 <7.0.0"
   test: ^1.25.15
+  web: ^1.1.1
 
 false_secrets:
   - test

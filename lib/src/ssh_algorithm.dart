@@ -43,42 +43,49 @@ class SSHAlgorithms {
   /// Algorithm used for the authentication.
   final List<SSHMacType> mac;
 
+  /// Creates an algorithm preference set.
+  ///
+  /// Every list is ordered by preference: the first entry that the peer also
+  /// supports is the one that gets negotiated (RFC 4253 §7.1). The defaults
+  /// follow modern OpenSSH defaults and omit legacy algorithms that require an
+  /// explicit compatibility opt-in.
+  ///
+  /// Legacy algorithms remain implemented and can be re-enabled explicitly.
+  /// This includes SHA-1 key exchange and host-key signatures, CBC ciphers,
+  /// `diffie-hellman-group1-sha1` (1024-bit DH), `hmac-md5`, and the truncated
+  /// `hmac-sha2-[256|512]-96` variants.
   const SSHAlgorithms({
     this.kex = const [
+      SSHKexType.x25519Rfc,
       SSHKexType.x25519,
       SSHKexType.nistp521,
       SSHKexType.nistp384,
       SSHKexType.nistp256,
       SSHKexType.dhGexSha256,
       SSHKexType.dh14Sha256,
-      SSHKexType.dh14Sha1,
-      SSHKexType.dhGexSha1,
-      SSHKexType.dh1Sha1,
     ],
     this.hostkey = const [
       SSHHostkeyType.ed25519,
       SSHHostkeyType.rsaSha512,
       SSHHostkeyType.rsaSha256,
-      SSHHostkeyType.rsaSha1,
       SSHHostkeyType.ecdsa521,
       SSHHostkeyType.ecdsa384,
       SSHHostkeyType.ecdsa256,
     ],
     this.cipher = const [
-      SSHCipherType.aes128ctr,
-      SSHCipherType.aes128cbc,
+      SSHCipherType.aes256gcm,
+      SSHCipherType.aes128gcm,
+      SSHCipherType.chacha20poly1305,
       SSHCipherType.aes256ctr,
-      SSHCipherType.aes256cbc,
+      SSHCipherType.aes128ctr,
     ],
     this.mac = const [
-      SSHMacType.hmacSha256_96,
-      SSHMacType.hmacSha512_96,
+      // Encrypt-then-MAC is preferred over the encrypt-and-MAC variants.
       SSHMacType.hmacSha256Etm,
       SSHMacType.hmacSha512Etm,
-      SSHMacType.hmacSha1,
       SSHMacType.hmacSha256,
       SSHMacType.hmacSha512,
-      SSHMacType.hmacMd5,
+      SSHMacType.hmacSha1,
     ],
   });
 }

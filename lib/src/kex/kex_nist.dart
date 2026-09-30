@@ -1,9 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/kex/private_scalar.dart';
+import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_kex.dart';
-import 'package:dartssh2/src/utils/bigint.dart';
-import 'package:dartssh2/src/utils/list.dart';
-import 'package:dartssh2/src/utils/compute.dart';
 import 'package:pointycastle/ecc/curves/secp256r1.dart';
 import 'package:pointycastle/ecc/curves/secp384r1.dart';
 import 'package:pointycastle/ecc/curves/secp521r1.dart';
@@ -27,17 +26,10 @@ class SSHKexNist implements SSHKexECDH {
   late final Uint8List publicKey;
 
   SSHKexNist({required this.curve, required this.secretBits}) {
-    privateKey = _generatePrivateKey();
+    privateKey = generateEcPrivateScalar(curve.n);
     final c = curve.G * privateKey;
     publicKey = c!.getEncoded(false);
   }
-
-  SSHKexNist._({
-    required this.curve,
-    required this.secretBits,
-    required this.privateKey,
-    required this.publicKey,
-  });
 
   SSHKexNist.p256() : this(curve: ECCurve_secp256r1(), secretBits: 256);
 
@@ -45,103 +37,74 @@ class SSHKexNist implements SSHKexECDH {
 
   SSHKexNist.p521() : this(curve: ECCurve_secp521r1(), secretBits: 521);
 
-  static Future<SSHKexNist> p256Async() => createAsync('p256');
-
-  static Future<SSHKexNist> p384Async() => createAsync('p384');
-
-  static Future<SSHKexNist> p521Async() => createAsync('p521');
-
-  static Future<SSHKexNist> createAsync(String curveName) async {
-    final (privateKey, publicKey) =
-        await sshCompute(_computeNistKeyPair, curveName);
-    final curve = _getCurveByName(curveName);
-    final secretBits = _getSecretBitsByName(curveName);
-    return SSHKexNist._(
-      curve: curve,
-      secretBits: secretBits,
-      privateKey: privateKey,
-      publicKey: publicKey,
-    );
-  }
-
   /// Compute shared secret.
   @override
-  BigInt computeSecret(Uint8List remotePubilcKey) {
-    final s = curve.curve.decodePoint(remotePubilcKey)!;
-    return (s * privateKey)!.x!.toBigInteger()!;
-  }
+  BigInt computeSecret(Uint8List remotePublicKey) {
+    final remotePoint = _decodeAndValidatePoint(remotePublicKey);
 
-  Future<BigInt> computeSecretAsync(Uint8List remotePublicKey) async {
-    final curveName = _getNameByCurve(curve);
-    return sshCompute(
-      _computeNistSecret,
-      (curveName, privateKey, remotePublicKey),
-    );
-  }
+    // The multiplication itself can only produce the point at infinity when
+    // the remote point lies in a small subgroup that the on-curve check
+    // above didn't already exclude (e.g. mixed with a malicious privateKey),
+    // so this is checked defensively rather than assumed impossible.
+    final sharedPoint = remotePoint * privateKey;
+    if (sharedPoint == null || sharedPoint.isInfinity) {
+      throw SSHHandshakeError(
+        'Invalid ECDH exchange: shared secret is the point at infinity',
+      );
+    }
 
-  BigInt _generatePrivateKey() {
-    late BigInt x;
-    do {
-      x = decodeBigIntWithSign(1, randomBytes(secretBits ~/ 8)) % curve.n;
-    } while (x == BigInt.zero);
+    final x = sharedPoint.x?.toBigInteger();
+    if (x == null) {
+      throw SSHHandshakeError(
+        'Invalid ECDH exchange: shared secret has no x-coordinate',
+      );
+    }
     return x;
   }
-}
 
-ECDomainParameters _getCurveByName(String name) {
-  switch (name) {
-    case 'p256':
-      return ECCurve_secp256r1();
-    case 'p384':
-      return ECCurve_secp384r1();
-    case 'p521':
-      return ECCurve_secp521r1();
-    default:
-      throw ArgumentError('Unknown curve name: $name');
+  /// Decodes [encodedPoint] and validates it per
+  /// https://tools.ietf.org/html/rfc5656#section-4 and RFC 4253 §8's
+  /// requirement that a peer-supplied public value be checked before use.
+  ///
+  /// pointycastle's [ECCurve.decodePoint] does not itself guarantee the
+  /// result is a valid point: for compressed encodings it derives y from x
+  /// via the curve equation (so it is on-curve by construction), but for the
+  /// uncompressed encoding (0x04) -- the format actually used by SSH -- it
+  /// simply builds an [ECPoint] from the raw x/y coordinates without
+  /// checking they satisfy the curve equation at all. A crafted point that
+  /// decodes successfully but is not on the curve (invalid-curve attack) can
+  /// leak bits of our private key when multiplied. So the on-curve check
+  /// below is required, not optional; it was verified against pointycastle
+  /// 4.0.0's `lib/ecc/ecc_base.dart` and `lib/ecc/ecc_fp.dart` sources.
+  ECPoint _decodeAndValidatePoint(Uint8List encodedPoint) {
+    ECPoint? point;
+    try {
+      point = curve.curve.decodePoint(encodedPoint);
+    } on ArgumentError catch (e) {
+      throw SSHHandshakeError('Invalid ECDH public key: $e');
+    }
+
+    if (point == null || point.isInfinity) {
+      throw SSHHandshakeError(
+        'Invalid ECDH public key: point at infinity',
+      );
+    }
+
+    final x = point.x;
+    final y = point.y;
+    if (x == null || y == null) {
+      throw SSHHandshakeError('Invalid ECDH public key: missing coordinates');
+    }
+
+    // y^2 == x^3 + a*x + b (mod p)
+    final lhs = y.square();
+    final rhs = (x.square() * x) + (curve.curve.a! * x) + curve.curve.b!;
+    if (lhs != rhs) {
+      throw SSHHandshakeError(
+        'Invalid ECDH public key: point is not on the curve',
+      );
+    }
+
+    return point;
   }
-}
-
-int _getSecretBitsByName(String name) {
-  switch (name) {
-    case 'p256':
-      return 256;
-    case 'p384':
-      return 384;
-    case 'p521':
-      return 521;
-    default:
-      throw ArgumentError('Unknown curve name: $name');
-  }
-}
-
-String _getNameByCurve(ECDomainParameters curve) {
-  if (curve is ECCurve_secp256r1) return 'p256';
-  if (curve is ECCurve_secp384r1) return 'p384';
-  if (curve is ECCurve_secp521r1) return 'p521';
-  throw ArgumentError('Unknown curve type: $curve');
-}
-
-(BigInt, Uint8List) _computeNistKeyPair(String curveName) {
-  final curve = _getCurveByName(curveName);
-  final secretBits = _getSecretBitsByName(curveName);
-
-  late BigInt x;
-  do {
-    x = decodeBigIntWithSign(1, randomBytes(secretBits ~/ 8)) % curve.n;
-  } while (x == BigInt.zero);
-
-  final c = curve.G * x;
-  final publicKey = c!.getEncoded(false);
-
-  return (x, publicKey);
-}
-
-BigInt _computeNistSecret((String, BigInt, Uint8List) args) {
-  final curveName = args.$1;
-  final privateKey = args.$2;
-  final remotePublicKey = args.$3;
-
-  final curve = _getCurveByName(curveName);
-  final s = curve.curve.decodePoint(remotePublicKey)!;
-  return (s * privateKey)!.x!.toBigInteger()!;
 }

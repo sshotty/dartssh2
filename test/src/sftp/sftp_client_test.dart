@@ -1,5 +1,5 @@
-// ignore_for_file: unnecessary_library_name
-
+// Also imports dart:io directly and via test_utils.dart.
+@TestOn('vm')
 @Tags(['integration'])
 library;
 
